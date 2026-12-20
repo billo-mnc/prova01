@@ -1,0 +1,1097 @@
+```html
+<!DOCTYPE html>
+<html lang="it" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Accelerometer Inspector</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Font Google: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            lab: {
+              bg: '#090d12',
+              card: '#111821',
+              border: '#1f2c3a',
+              muted: '#8294a8',
+              x: '#ff5c5c',
+              y: '#2ee58a',
+              z: '#38bdf8',
+              mag: '#f8fafc',
+              accent: '#0ea5e9',
+              warn: '#f59e0b',
+              danger: '#ef4444'
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* Ottimizzazioni per mobile e prevenzione scroll orizzontale */
+    html, body {
+      background-color: #090d12;
+      color: #e2e8f0;
+      overflow-x: hidden;
+      -webkit-tap-highlight-color: transparent;
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+
+    /* Transizione fluida barre bipolari */
+    .bar-fill {
+      transition: left 40ms linear, width 40ms linear;
+      will-change: left, width;
+    }
+
+    /* Griglia leggera di sfondo stile laboratorio */
+    .lab-bg {
+      background-image:
+        linear-gradient(to right, rgba(31, 44, 58, 0.25) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(31, 44, 58, 0.25) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+
+    /* Effetto pulse sul LED di stato */
+    @keyframes ledPulse {
+      0%, 100% { opacity: 1; box-shadow: 0 0 8px rgba(46, 229, 138, 0.8); }
+      50% { opacity: 0.4; box-shadow: 0 0 2px rgba(46, 229, 138, 0.3); }
+    }
+    .led-active {
+      animation: ledPulse 1.4s infinite ease-in-out;
+    }
+  </style>
+</head>
+<body class="lab-bg min-h-screen w-full antialiased pb-10">
+
+  <!-- Contenitore principale mobile-first -->
+  <div class="w-full max-w-lg mx-auto px-3 py-4 space-y-3">
+
+    <!-- Header / Barra superiore -->
+    <header class="bg-lab-card/95 border border-lab-border rounded-2xl p-3.5 shadow-lg backdrop-blur">
+      <div class="flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <span id="statusLed" class="w-2.5 h-2.5 rounded-full bg-slate-600 shrink-0"></span>
+            <h1 class="text-base sm:text-lg font-bold tracking-tight text-white truncate">
+              Accelerometer Inspector
+            </h1>
+          </div>
+          <p id="statusText" class="text-xs text-lab-muted font-mono mt-0.5 truncate">
+            STATO: IN ATTESA
+          </p>
+        </div>
+
+        <!-- Selettore Unità m/s² <-> g -->
+        <button
+          id="unitToggleBtn"
+          type="button"
+          class="shrink-0 px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 active:scale-95 border border-lab-border text-xs font-mono font-semibold text-sky-300 transition"
+          aria-label="Cambia unità di misura tra m/s² e g"
+        >
+          Unità: <span id="unitLabel" class="text-white">m/s²</span>
+        </button>
+      </div>
+
+      <!-- Pulsante principale Avvia / Ferma -->
+      <div class="mt-3 flex gap-2">
+        <button
+          id="toggleSensorBtn"
+          type="button"
+          class="flex-1 py-3.5 px-4 rounded-xl bg-sky-600 hover:bg-sky-500 active:scale-[0.99] text-white font-semibold text-sm sm:text-base shadow-lg shadow-sky-950/50 border border-sky-400/40 transition flex items-center justify-center gap-2"
+        >
+          <svg id="toggleIconPlay" class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M8 5v14l11-7z"/>
+          </svg>
+          <svg id="toggleIconStop" class="w-5 h-5 hidden" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M6 6h12v12H6z"/>
+          </svg>
+          <span id="toggleBtnText">Avvia sensore</span>
+        </button>
+
+        <button
+          id="simBtn"
+          type="button"
+          class="shrink-0 py-3.5 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-[0.98] text-amber-300 font-semibold text-xs sm:text-sm border border-amber-500/40 transition flex items-center justify-center gap-1.5"
+          title="Simula dati accelerometro se il browser o l'iframe bloccano il sensore reale"
+        >
+          <span id="simBtnText">Demo</span>
+        </button>
+      </div>
+
+      <!-- Banner errori / avvisi (es. HTTPS mancante, permessi negati, API non supportata) -->
+      <div id="alertBox" class="hidden mt-3 p-3 rounded-xl border text-xs leading-relaxed"></div>
+    </header>
+
+    <!-- Sezione 1: Uscite in tempo reale -->
+    <section class="bg-lab-card border border-lab-border rounded-2xl p-3.5 shadow-lg space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-lab-muted">
+          Uscite in tempo reale
+        </h2>
+        <span class="text-[11px] font-mono text-slate-400">
+          1 g = 9.80665 m/s²
+        </span>
+      </div>
+
+      <!-- Blocco: Accelerazione CON gravità -->
+      <div class="bg-slate-900/70 border border-lab-border/80 rounded-xl p-3 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-slate-200">
+            Con gravità <span class="text-[10px] font-mono text-slate-500">(accelerationIncludingGravity)</span>
+          </span>
+          <span class="text-[11px] font-mono text-slate-400">|a|</span>
+        </div>
+
+        <!-- Griglia valori numerici X, Y, Z, |a| -->
+        <div class="grid grid-cols-4 gap-1.5 text-center">
+          <div class="bg-lab-card rounded-lg py-2 px-1 border border-lab-border/70">
+            <div class="text-[10px] font-semibold text-lab-x">X</div>
+            <div id="valGx" class="font-mono text-sm font-bold text-white mt-0.5 tabular-nums">0.00</div>
+          </div>
+          <div class="bg-lab-card rounded-lg py-2 px-1 border border-lab-border/70">
+            <div class="text-[10px] font-semibold text-lab-y">Y</div>
+            <div id="valGy" class="font-mono text-sm font-bold text-white mt-0.5 tabular-nums">0.00</div>
+          </div>
+          <div class="bg-lab-card rounded-lg py-2 px-1 border border-lab-border/70">
+            <div class="text-[10px] font-semibold text-lab-z">Z</div>
+            <div id="valGz" class="font-mono text-sm font-bold text-white mt-0.5 tabular-nums">0.00</div>
+          </div>
+          <div class="bg-slate-800/80 rounded-lg py-2 px-1 border border-slate-600/60">
+            <div class="text-[10px] font-semibold text-lab-mag">|a|</div>
+            <div id="valGmag" class="font-mono text-sm font-bold text-sky-300 mt-0.5 tabular-nums">0.00</div>
+          </div>
+        </div>
+
+        <!-- Barre orizzontali bipolari X, Y, Z -->
+        <div class="space-y-2 pt-1">
+          <!-- X -->
+          <div class="flex items-center gap-2">
+            <span class="w-4 text-[11px] font-mono font-bold text-lab-x">X</span>
+            <div class="relative flex-1 h-2.5 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+              <div class="absolute inset-y-0 left-1/2 w-px bg-slate-600 z-10"></div>
+              <div id="barGx" class="bar-fill absolute inset-y-0 bg-lab-x rounded-full" style="left:50%; width:0%;"></div>
+            </div>
+          </div>
+          <!-- Y -->
+          <div class="flex items-center gap-2">
+            <span class="w-4 text-[11px] font-mono font-bold text-lab-y">Y</span>
+            <div class="relative flex-1 h-2.5 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+              <div class="absolute inset-y-0 left-1/2 w-px bg-slate-600 z-10"></div>
+              <div id="barGy" class="bar-fill absolute inset-y-0 bg-lab-y rounded-full" style="left:50%; width:0%;"></div>
+            </div>
+          </div>
+          <!-- Z -->
+          <div class="flex items-center gap-2">
+            <span class="w-4 text-[11px] font-mono font-bold text-lab-z">Z</span>
+            <div class="relative flex-1 h-2.5 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+              <div class="absolute inset-y-0 left-1/2 w-px bg-slate-600 z-10"></div>
+              <div id="barGz" class="bar-fill absolute inset-y-0 bg-lab-z rounded-full" style="left:50%; width:0%;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Blocco: Accelerazione LINEARE (senza gravità) -->
+      <div class="bg-slate-900/70 border border-lab-border/80 rounded-xl p-3 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-slate-200">
+            Lineare <span class="text-[10px] font-mono text-slate-500">(senza gravità)</span>
+          </span>
+          <span id="linStatusBadge" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">
+            In attesa
+          </span>
+        </div>
+
+        <div id="linUnavailableMsg" class="hidden text-xs font-mono text-amber-400 bg-amber-950/30 border border-amber-500/30 rounded-lg p-2">
+          Non disponibile dal browser
+        </div>
+
+        <div id="linValuesGrid" class="grid grid-cols-4 gap-1.5 text-center">
+          <div class="bg-lab-card rounded-lg py-1.5 px-1 border border-lab-border/70">
+            <div class="text-[10px] font-semibold text-lab-x">X</div>
+            <div id="valLx" class="font-mono text-xs sm:text-sm font-semibold text-white mt-0.5 tabular-nums">--</div>
+          </div>
+          <div class="bg-lab-card rounded-lg py-1.5 px-1 border border-lab-border/70">
+            <div class="text-[10px] font-semibold text-lab-y">Y</div>
+            <div id="valLy" class="font-mono text-xs sm:text-sm font-semibold text-white mt-0.5 tabular-nums">--</div>
+          </div>
+          <div class="bg-lab-card rounded-lg py-1.5 px-1 border border-lab-border/70">
+            <div class="text-[10px] font-semibold text-lab-z">Z</div>
+            <div id="valLz" class="font-mono text-xs sm:text-sm font-semibold text-white mt-0.5 tabular-nums">--</div>
+          </div>
+          <div class="bg-slate-800/80 rounded-lg py-1.5 px-1 border border-slate-600/60">
+            <div class="text-[10px] font-semibold text-lab-mag">|a|</div>
+            <div id="valLmag" class="font-mono text-xs sm:text-sm font-semibold text-slate-200 mt-0.5 tabular-nums">--</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sezione 2: Oscilloscopio Live -->
+    <section class="bg-lab-card border border-lab-border rounded-2xl p-3.5 shadow-lg space-y-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-lab-muted">
+          Oscilloscopio Live
+        </h2>
+        <div class="flex items-center gap-1.5">
+          <!-- Selettore Scala -->
+          <select
+            id="scaleSelect"
+            class="bg-slate-900 border border-lab-border text-xs font-mono text-slate-200 rounded-lg px-2 py-1 focus:outline-none focus:border-sky-500"
+            aria-label="Seleziona scala grafico"
+          >
+            <option value="auto">Scala: Auto</option>
+            <option value="15">±15 m/s²</option>
+            <option value="20" selected>±20 m/s²</option>
+            <option value="30">±30 m/s²</option>
+            <option value="50">±50 m/s²</option>
+          </select>
+
+          <!-- Pausa Grafico -->
+          <button
+            id="pauseChartBtn"
+            type="button"
+            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 active:scale-95 border border-lab-border text-xs font-mono text-slate-200 transition"
+          >
+            Pausa
+          </button>
+        </div>
+      </div>
+
+      <!-- Canvas Oscilloscopio -->
+      <div class="relative w-full h-48 sm:h-56 bg-slate-950 rounded-xl border border-lab-border overflow-hidden">
+        <canvas id="scopeCanvas" class="w-full h-full block"></canvas>
+        <div id="pausedOverlay" class="hidden absolute top-2 right-2 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-[10px] font-mono font-bold text-amber-300">
+          GRAFICO IN PAUSA
+        </div>
+      </div>
+
+      <!-- Legenda e toggle tracce -->
+      <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+        <div class="flex items-center gap-3">
+          <span class="flex items-center gap-1 text-lab-x">
+            <span class="w-2.5 h-0.5 bg-lab-x inline-block rounded"></span> X
+          </span>
+          <span class="flex items-center gap-1 text-lab-y">
+            <span class="w-2.5 h-0.5 bg-lab-y inline-block rounded"></span> Y
+          </span>
+          <span class="flex items-center gap-1 text-lab-z">
+            <span class="w-2.5 h-0.5 bg-lab-z inline-block rounded"></span> Z
+          </span>
+        </div>
+        <label class="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer select-none">
+          <input id="showMagCheckbox" type="checkbox" checked class="accent-sky-500 rounded">
+          <span>Mostra modulo |a|</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- Sezione 3: Strumenti di registrazione CSV -->
+    <section class="bg-lab-card border border-lab-border rounded-2xl p-3.5 shadow-lg">
+      <div class="flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-lab-muted">
+            Registrazione Log
+          </h2>
+          <p id="csvStatus" class="text-[11px] font-mono text-slate-400 mt-0.5 truncate">
+            0 campioni pronti
+          </p>
+        </div>
+        <button
+          id="csvBtn"
+          type="button"
+          class="shrink-0 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 border border-lab-border text-xs font-semibold text-white transition flex items-center gap-2"
+        >
+          <span id="csvDot" class="w-2 h-2 rounded-full bg-red-500 hidden"></span>
+          <span id="csvBtnText">Registra CSV</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Sezione 4: Caratteristiche e diagnostica rilevata -->
+    <section class="bg-lab-card border border-lab-border rounded-2xl p-3.5 shadow-lg space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-lab-muted">
+          Caratteristiche e diagnostica
+        </h2>
+        <button
+          id="resetStatsBtn"
+          type="button"
+          class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 active:scale-95 border border-lab-border text-[11px] font-mono text-slate-300 transition"
+        >
+          Azzera statistiche
+        </button>
+      </div>
+
+      <!-- Parametri campionamento e stato API -->
+      <div class="grid grid-cols-2 gap-2 text-xs">
+        <div class="bg-slate-900/70 border border-lab-border/80 rounded-xl p-2.5">
+          <div class="text-[10px] text-lab-muted uppercase">Frequenza effettiva</div>
+          <div id="diagFreq" class="font-mono text-sm font-bold text-white mt-0.5 tabular-nums">-- Hz</div>
+        </div>
+        <div class="bg-slate-900/70 border border-lab-border/80 rounded-xl p-2.5">
+          <div class="text-[10px] text-lab-muted uppercase">Intervallo (event.interval)</div>
+          <div id="diagInterval" class="font-mono text-sm font-bold text-white mt-0.5 tabular-nums">-- ms</div>
+        </div>
+        <div class="bg-slate-900/70 border border-lab-border/80 rounded-xl p-2.5">
+          <div class="text-[10px] text-lab-muted uppercase">Contesto sicuro (HTTPS)</div>
+          <div id="diagSecure" class="font-mono text-sm font-bold mt-0.5">--</div>
+        </div>
+        <div class="bg-slate-900/70 border border-lab-border/80 rounded-xl p-2.5">
+          <div class="text-[10px] text-lab-muted uppercase">Accel. lineare</div>
+          <div id="diagLinearSupport" class="font-mono text-sm font-bold text-slate-400 mt-0.5">In attesa</div>
+        </div>
+        <div class="bg-slate-900/70 border border-lab-border/80 rounded-xl p-2.5">
+          <div class="text-[10px] text-lab-muted uppercase">Risoluzione min. stimata</div>
+          <div id="diagRes" class="font-mono text-xs sm:text-sm font-bold text-sky-300 mt-0.5 tabular-nums">--</div>
+        </div>
+        <div class="bg-slate-900/70 border border-lab-border/80 rounded-xl p-2.5">
+          <div class="text-[10px] text-lab-muted uppercase">Rumore RMS stimato</div>
+          <div id="diagRms" class="font-mono text-xs sm:text-sm font-bold text-emerald-300 mt-0.5 tabular-nums">--</div>
+        </div>
+      </div>
+
+      <!-- Tabella Min / Max / Picco assoluto -->
+      <div class="bg-slate-900/70 border border-lab-border/80 rounded-xl overflow-hidden">
+        <table class="w-full text-left border-collapse text-xs font-mono">
+          <thead>
+            <tr class="bg-slate-900 text-lab-muted text-[10px] uppercase border-b border-lab-border">
+              <th class="py-2 px-2.5">Asse</th>
+              <th class="py-2 px-2 text-right">Min</th>
+              <th class="py-2 px-2 text-right">Max</th>
+              <th class="py-2 px-2.5 text-right">|Picco|</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-lab-border/60 tabular-nums">
+            <tr>
+              <td class="py-1.5 px-2.5 font-bold text-lab-x">X</td>
+              <td id="statMinX" class="py-1.5 px-2 text-right text-slate-300">--</td>
+              <td id="statMaxX" class="py-1.5 px-2 text-right text-slate-300">--</td>
+              <td id="statPeakX" class="py-1.5 px-2.5 text-right font-semibold text-white">--</td>
+            </tr>
+            <tr>
+              <td class="py-1.5 px-2.5 font-bold text-lab-y">Y</td>
+              <td id="statMinY" class="py-1.5 px-2 text-right text-slate-300">--</td>
+              <td id="statMaxY" class="py-1.5 px-2 text-right text-slate-300">--</td>
+              <td id="statPeakY" class="py-1.5 px-2.5 text-right font-semibold text-white">--</td>
+            </tr>
+            <tr>
+              <td class="py-1.5 px-2.5 font-bold text-lab-z">Z</td>
+              <td id="statMinZ" class="py-1.5 px-2 text-right text-slate-300">--</td>
+              <td id="statMaxZ" class="py-1.5 px-2 text-right text-slate-300">--</td>
+              <td id="statPeakZ" class="py-1.5 px-2.5 text-right font-semibold text-white">--</td>
+            </tr>
+            <tr class="bg-slate-800/30">
+              <td class="py-1.5 px-2.5 font-bold text-lab-mag">|a|</td>
+              <td id="statMinM" class="py-1.5 px-2 text-right text-slate-300">--</td>
+              <td id="statMaxM" class="py-1.5 px-2 text-right text-slate-300">--</td>
+              <td id="statPeakM" class="py-1.5 px-2.5 text-right font-semibold text-sky-300">--</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Nota informativa sui limiti delle Web API -->
+      <div class="p-3 rounded-xl bg-sky-950/30 border border-sky-500/30 text-[11px] leading-relaxed text-slate-300">
+        <strong class="text-sky-300">Nota tecnica sulle Web API:</strong>
+        per motivi di privacy e standardizzazione, i browser non espongono il modello del chip MEMS, il fondo scala hardware o la densità di rumore nominale del datasheet. Questa app mostra esclusivamente i parametri misurabili in tempo reale e i metadati esposti da <code class="font-mono text-sky-200">DeviceMotionEvent</code>.
+      </div>
+    </section>
+
+    <footer class="text-center text-[10px] font-mono text-slate-500 pt-1">
+      Accelerometer Inspector • Lab UI Mobile-First
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // Costante fisica per la conversione m/s² <-> g
+      const G_CONST = 9.80665;
+
+      // Stato applicazione
+      const state = {
+        running: false,
+        simulating: false,
+        simTimer: null,
+        noDataTimer: null,
+        pausedChart: false,
+        unit: 'ms2', // 'ms2' | 'g'
+        scaleMode: '20', // 'auto' | numero in m/s²
+        showMag: true,
+        linearSupported: null, // null | true | false
+        recording: false,
+        csvRows: [],
+        sampleCount: 0,
+        lastTimestamp: 0,
+        freqSamples: [], // timestamp degli ultimi campioni per Hz reale
+        prevVals: null, // per calcolo risoluzione minima osservata
+        minStep: Infinity,
+        rmsWindow: [], // finestra mobile di campioni |a| per rumore RMS
+        stats: createEmptyStats(),
+        chartBuffer: [], // buffer per l'oscilloscopio
+        maxBufferPoints: 180
+      };
+
+      function createEmptyStats() {
+        return {
+          min: { x: Infinity, y: Infinity, z: Infinity, m: Infinity },
+          max: { x: -Infinity, y: -Infinity, z: -Infinity, m: -Infinity },
+          peak: { x: 0, y: 0, z: 0, m: 0 }
+        };
+      }
+
+      // Riferimenti DOM
+      const el = {
+        statusLed: document.getElementById('statusLed'),
+        statusText: document.getElementById('statusText'),
+        toggleSensorBtn: document.getElementById('toggleSensorBtn'),
+        toggleBtnText: document.getElementById('toggleBtnText'),
+        toggleIconPlay: document.getElementById('toggleIconPlay'),
+        toggleIconStop: document.getElementById('toggleIconStop'),
+        simBtn: document.getElementById('simBtn'),
+        simBtnText: document.getElementById('simBtnText'),
+        unitToggleBtn: document.getElementById('unitToggleBtn'),
+        unitLabel: document.getElementById('unitLabel'),
+        alertBox: document.getElementById('alertBox'),
+
+        valGx: document.getElementById('valGx'),
+        valGy: document.getElementById('valGy'),
+        valGz: document.getElementById('valGz'),
+        valGmag: document.getElementById('valGmag'),
+        barGx: document.getElementById('barGx'),
+        barGy: document.getElementById('barGy'),
+        barGz: document.getElementById('barGz'),
+
+        linStatusBadge: document.getElementById('linStatusBadge'),
+        linUnavailableMsg: document.getElementById('linUnavailableMsg'),
+        linValuesGrid: document.getElementById('linValuesGrid'),
+        valLx: document.getElementById('valLx'),
+        valLy: document.getElementById('valLy'),
+        valLz: document.getElementById('valLz'),
+        valLmag: document.getElementById('valLmag'),
+
+        scaleSelect: document.getElementById('scaleSelect'),
+        pauseChartBtn: document.getElementById('pauseChartBtn'),
+        pausedOverlay: document.getElementById('pausedOverlay'),
+        showMagCheckbox: document.getElementById('showMagCheckbox'),
+        canvas: document.getElementById('scopeCanvas'),
+
+        csvBtn: document.getElementById('csvBtn'),
+        csvBtnText: document.getElementById('csvBtnText'),
+        csvDot: document.getElementById('csvDot'),
+        csvStatus: document.getElementById('csvStatus'),
+
+        resetStatsBtn: document.getElementById('resetStatsBtn'),
+        diagFreq: document.getElementById('diagFreq'),
+        diagInterval: document.getElementById('diagInterval'),
+        diagSecure: document.getElementById('diagSecure'),
+        diagLinearSupport: document.getElementById('diagLinearSupport'),
+        diagRes: document.getElementById('diagRes'),
+        diagRms: document.getElementById('diagRms'),
+
+        statMinX: document.getElementById('statMinX'),
+        statMaxX: document.getElementById('statMaxX'),
+        statPeakX: document.getElementById('statPeakX'),
+        statMinY: document.getElementById('statMinY'),
+        statMaxY: document.getElementById('statMaxY'),
+        statPeakY: document.getElementById('statPeakY'),
+        statMinZ: document.getElementById('statMinZ'),
+        statMaxZ: document.getElementById('statMaxZ'),
+        statPeakZ: document.getElementById('statPeakZ'),
+        statMinM: document.getElementById('statMinM'),
+        statMaxM: document.getElementById('statMaxM'),
+        statPeakM: document.getElementById('statPeakM')
+      };
+
+      const ctx = el.canvas.getContext('2d');
+
+      // Inizializzazione stato contesto sicuro
+      function initEnvironmentInfo() {
+        const isSecure = window.isSecureContext;
+        if (isSecure) {
+          el.diagSecure.textContent = 'Sì (HTTPS)';
+          el.diagSecure.className = 'font-mono text-sm font-bold mt-0.5 text-emerald-400';
+        } else {
+          el.diagSecure.textContent = 'No (Insicuro)';
+          el.diagSecure.className = 'font-mono text-sm font-bold mt-0.5 text-red-400';
+          showAlert(
+            'Attenzione: questa pagina non è servita in un contesto sicuro (HTTPS). Molti browser mobile bloccano l’accesso ai sensori di movimento senza HTTPS.',
+            'warn'
+          );
+        }
+
+        if (!('DeviceMotionEvent' in window)) {
+          showAlert(
+            'Questo browser o dispositivo non supporta l’API DeviceMotionEvent necessaria per leggere l’accelerometro.',
+            'error'
+          );
+        }
+      }
+
+      function showAlert(message, type = 'error') {
+        el.alertBox.classList.remove('hidden', 'bg-red-950/40', 'border-red-500/40', 'text-red-200', 'bg-amber-950/40', 'border-amber-500/40', 'text-amber-200');
+        if (type === 'warn') {
+          el.alertBox.classList.add('bg-amber-950/40', 'border-amber-500/40', 'text-amber-200');
+        } else {
+          el.alertBox.classList.add('bg-red-950/40', 'border-red-500/40', 'text-red-200');
+        }
+        el.alertBox.textContent = message;
+      }
+
+      function hideAlert() {
+        el.alertBox.classList.add('hidden');
+      }
+
+      function toDisplayUnit(valMs2) {
+        return state.unit === 'g' ? valMs2 / G_CONST : valMs2;
+      }
+
+      function fmt(valMs2, decimals = null) {
+        if (valMs2 === null || valMs2 === undefined || !Number.isFinite(valMs2)) return '--';
+        const d = decimals !== null ? decimals : (state.unit === 'g' ? 3 : 2);
+        const v = toDisplayUnit(valMs2);
+        return (v >= 0 ? ' ' : '') + v.toFixed(d);
+      }
+
+      function fmtRaw(valMs2, decimals = 3) {
+        if (!Number.isFinite(valMs2)) return '--';
+        return toDisplayUnit(valMs2).toFixed(decimals);
+      }
+
+      function unitSuffix() {
+        return state.unit === 'g' ? 'g' : 'm/s²';
+      }
+
+      // Ridimensionamento responsive del Canvas (HiDPI / Retina)
+      function resizeCanvas() {
+        const rect = el.canvas.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        el.canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+        el.canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        drawScope();
+      }
+
+      // Aggiornamento barra bipolare
+      function updateBipolarBar(barEl, valueMs2) {
+        const maxRef = state.scaleMode === 'auto' ? 20 : Number(state.scaleMode);
+        const clamped = Math.max(-maxRef, Math.min(maxRef, valueMs2));
+        const pct = (clamped / maxRef) * 50; // da -50 a +50
+        if (pct >= 0) {
+          barEl.style.left = '50%';
+          barEl.style.width = `${pct}%`;
+        } else {
+          barEl.style.left = `${50 + pct}%`;
+          barEl.style.width = `${Math.abs(pct)}%`;
+        }
+      }
+
+      // Aggiornamento statistiche min/max/picco
+      function updateStats(ax, ay, az, mag) {
+        const s = state.stats;
+        if (ax < s.min.x) s.min.x = ax;
+        if (ay < s.min.y) s.min.y = ay;
+        if (az < s.min.z) s.min.z = az;
+        if (mag < s.min.m) s.min.m = mag;
+
+        if (ax > s.max.x) s.max.x = ax;
+        if (ay > s.max.y) s.max.y = ay;
+        if (az > s.max.z) s.max.z = az;
+        if (mag > s.max.m) s.max.m = mag;
+
+        s.peak.x = Math.max(s.peak.x, Math.abs(ax));
+        s.peak.y = Math.max(s.peak.y, Math.abs(ay));
+        s.peak.z = Math.max(s.peak.z, Math.abs(az));
+        s.peak.m = Math.max(s.peak.m, Math.abs(mag));
+
+        el.statMinX.textContent = fmtRaw(s.min.x, 2);
+        el.statMaxX.textContent = fmtRaw(s.max.x, 2);
+        el.statPeakX.textContent = fmtRaw(s.peak.x, 2);
+        el.statMinY.textContent = fmtRaw(s.min.y, 2);
+        el.statMaxY.textContent = fmtRaw(s.max.y, 2);
+        el.statPeakY.textContent = fmtRaw(s.peak.y, 2);
+        el.statMinZ.textContent = fmtRaw(s.min.z, 2);
+        el.statMaxZ.textContent = fmtRaw(s.max.z, 2);
+        el.statPeakZ.textContent = fmtRaw(s.peak.z, 2);
+        el.statMinM.textContent = fmtRaw(s.min.m, 2);
+        el.statMaxM.textContent = fmtRaw(s.max.m, 2);
+        el.statPeakM.textContent = fmtRaw(s.peak.m, 2);
+      }
+
+      // Calcolo risoluzione minima osservata e rumore RMS su finestra mobile
+      function updateSignalQuality(ax, ay, az, mag) {
+        if (state.prevVals) {
+          const diffs = [
+            Math.abs(ax - state.prevVals.x),
+            Math.abs(ay - state.prevVals.y),
+            Math.abs(az - state.prevVals.z)
+          ];
+          for (const d of diffs) {
+            // Ignora zeri esatti e micro-artefatti floating point < 1e-6
+            if (d > 1e-6 && d < state.minStep) {
+              state.minStep = d;
+            }
+          }
+        }
+        state.prevVals = { x: ax, y: ay, z: az };
+
+        if (Number.isFinite(state.minStep)) {
+          el.diagRes.textContent = `${toDisplayUnit(state.minStep).toFixed(4)} ${unitSuffix()}`;
+        }
+
+        // Finestra mobile di 60 campioni sul modulo |a| per stimare il rumore RMS (deviazione standard attorno alla media)
+        state.rmsWindow.push(mag);
+        if (state.rmsWindow.length > 60) state.rmsWindow.shift();
+
+        if (state.rmsWindow.length >= 10) {
+          const n = state.rmsWindow.length;
+          const mean = state.rmsWindow.reduce((sum, v) => sum + v, 0) / n;
+          const variance = state.rmsWindow.reduce((sum, v) => sum + (v - mean) ** 2, 0) / n;
+          const rms = Math.sqrt(variance);
+          el.diagRms.textContent = `${toDisplayUnit(rms).toFixed(4)} ${unitSuffix()}`;
+        }
+      }
+
+      // Gestore evento devicemotion
+      function handleDeviceMotion(event) {
+        if (state.noDataTimer) {
+          clearTimeout(state.noDataTimer);
+          state.noDataTimer = null;
+        }
+        const now = performance.now();
+        state.sampleCount++;
+
+        // Frequenza di campionamento effettiva (Hz) su finestra ultimi ~1.5s
+        state.freqSamples.push(now);
+        const cutoff = now - 1500;
+        while (state.freqSamples.length > 0 && state.freqSamples[0] < cutoff) {
+          state.freqSamples.shift();
+        }
+        if (state.freqSamples.length >= 2) {
+          const dtSec = (state.freqSamples[state.freqSamples.length - 1] - state.freqSamples[0]) / 1000;
+          if (dtSec > 0) {
+            const hz = (state.freqSamples.length - 1) / dtSec;
+            el.diagFreq.textContent = `${hz.toFixed(1)} Hz`;
+          }
+        }
+
+        // Intervallo dichiarato dal browser
+        if (typeof event.interval === 'number' && event.interval > 0) {
+          el.diagInterval.textContent = `${event.interval.toFixed(2)} ms`;
+        } else {
+          el.diagInterval.textContent = 'n.d.';
+        }
+
+        // Accelerazione con gravità
+        const ag = event.accelerationIncludingGravity;
+        let gx = null, gy = null, gz = null, gmag = null;
+        if (ag && (ag.x !== null || ag.y !== null || ag.z !== null)) {
+          gx = ag.x ?? 0;
+          gy = ag.y ?? 0;
+          gz = ag.z ?? 0;
+          gmag = Math.sqrt(gx * gx + gy * gy + gz * gz);
+
+          el.valGx.textContent = fmt(gx);
+          el.valGy.textContent = fmt(gy);
+          el.valGz.textContent = fmt(gz);
+          el.valGmag.textContent = fmt(gmag);
+
+          updateBipolarBar(el.barGx, gx);
+          updateBipolarBar(el.barGy, gy);
+          updateBipolarBar(el.barGz, gz);
+
+          updateStats(gx, gy, gz, gmag);
+          updateSignalQuality(gx, gy, gz, gmag);
+
+          // Aggiungi al buffer oscilloscopio se non in pausa
+          if (!state.pausedChart) {
+            state.chartBuffer.push({ x: gx, y: gy, z: gz, m: gmag });
+            if (state.chartBuffer.length > state.maxBufferPoints) {
+              state.chartBuffer.shift();
+            }
+            drawScope();
+          }
+        }
+
+        // Accelerazione lineare (senza gravità)
+        const al = event.acceleration;
+        let lx = null, ly = null, lz = null, lmag = null;
+        if (al && (al.x !== null || al.y !== null || al.z !== null)) {
+          if (state.linearSupported !== true) {
+            state.linearSupported = true;
+            el.diagLinearSupport.textContent = 'Sì';
+            el.diagLinearSupport.className = 'font-mono text-sm font-bold mt-0.5 text-emerald-400';
+            el.linStatusBadge.textContent = 'Attiva';
+            el.linStatusBadge.className = 'text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-950/60 text-emerald-300 border border-emerald-500/40';
+            el.linUnavailableMsg.classList.add('hidden');
+            el.linValuesGrid.classList.remove('hidden');
+          }
+          lx = al.x ?? 0;
+          ly = al.y ?? 0;
+          lz = al.z ?? 0;
+          lmag = Math.sqrt(lx * lx + ly * ly + lz * lz);
+
+          el.valLx.textContent = fmt(lx);
+          el.valLy.textContent = fmt(ly);
+          el.valLz.textContent = fmt(lz);
+          el.valLmag.textContent = fmt(lmag);
+        } else if (state.linearSupported === null) {
+          state.linearSupported = false;
+          el.diagLinearSupport.textContent = 'No';
+          el.diagLinearSupport.className = 'font-mono text-sm font-bold mt-0.5 text-amber-400';
+          el.linStatusBadge.textContent = 'Assente';
+          el.linStatusBadge.className = 'text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-950/60 text-amber-300 border border-amber-500/40';
+          el.linUnavailableMsg.classList.remove('hidden');
+          el.linValuesGrid.classList.add('hidden');
+        }
+
+        // Registrazione CSV
+        if (state.recording && gmag !== null) {
+          state.csvRows.push([
+            Date.now(),
+            gx.toFixed(5),
+            gy.toFixed(5),
+            gz.toFixed(5),
+            gmag.toFixed(5),
+            lx !== null ? lx.toFixed(5) : '',
+            ly !== null ? ly.toFixed(5) : '',
+            lz !== null ? lz.toFixed(5) : '',
+            lmag !== null ? lmag.toFixed(5) : ''
+          ].join(','));
+          el.csvStatus.textContent = `Registrazione in corso: ${state.csvRows.length} campioni`;
+        }
+      }
+
+      // Disegno Oscilloscopio HTML5 Canvas
+      function drawScope() {
+        const rect = el.canvas.getBoundingClientRect();
+        const w = rect.width;
+        const h = rect.height;
+        if (w <= 0 || h <= 0) return;
+
+        ctx.clearRect(0, 0, w, h);
+
+        // Sfondo scuro laboratorio
+        ctx.fillStyle = '#060a0f';
+        ctx.fillRect(0, 0, w, h);
+
+        // Calcolo scala verticale (in m/s²)
+        let range = 20;
+        if (state.scaleMode === 'auto') {
+          let maxAbs = 12;
+          for (const pt of state.chartBuffer) {
+            maxAbs = Math.max(maxAbs, Math.abs(pt.x), Math.abs(pt.y), Math.abs(pt.z), state.showMag ? Math.abs(pt.m) : 0);
+          }
+          range = Math.ceil(maxAbs * 1.15);
+        } else {
+          range = Number(state.scaleMode);
+        }
+
+        const midY = h / 2;
+        const scaleY = (h / 2 - 12) / range;
+
+        // Griglia orizzontale e verticale
+        ctx.strokeStyle = 'rgba(51, 65, 85, 0.45)';
+        ctx.lineWidth = 1;
+
+        const ySteps = [-range, -range / 2, 0, range / 2, range];
+        ctx.font = '10px "JetBrains Mono", monospace';
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.75)';
+        ctx.textAlign = 'left';
+
+        for (const val of ySteps) {
+          const y = midY - val * scaleY;
+          ctx.beginPath();
+          if (val === 0) {
+            ctx.strokeStyle = 'rgba(100, 116, 139, 0.7)';
+            ctx.setLineDash([4, 4]);
+          } else {
+            ctx.strokeStyle = 'rgba(30, 41, 59, 0.8)';
+            ctx.setLineDash([]);
+          }
+          ctx.moveTo(0, y);
+          ctx.lineTo(w, y);
+          ctx.stroke();
+
+          const labelVal = state.unit === 'g' ? (val / G_CONST).toFixed(1) : val.toFixed(0);
+          ctx.fillText(labelVal, 6, val === range ? y + 10 : val === -range ? y - 3 : y - 3);
+        }
+        ctx.setLineDash([]);
+
+        // Linee verticali
+        const vCols = 6;
+        ctx.strokeStyle = 'rgba(30, 41, 59, 0.55)';
+        for (let i = 1; i < vCols; i++) {
+          const x = (w / vCols) * i;
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, h);
+          ctx.stroke();
+        }
+
+        // Tracce
+        const buf = state.chartBuffer;
+        if (buf.length < 2) return;
+
+        const stepX = w / (state.maxBufferPoints - 1);
+
+        function plotTrace(key, color, lineWidth = 1.8) {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = lineWidth;
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          const startIdx = state.maxBufferPoints - buf.length;
+          for (let i = 0; i < buf.length; i++) {
+            const px = (startIdx + i) * stepX;
+            const py = midY - buf[i][key] * scaleY;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        }
+
+        plotTrace('x', '#ff5c5c', 1.8);
+        plotTrace('y', '#2ee58a', 1.8);
+        plotTrace('z', '#38bdf8', 1.8);
+        if (state.showMag) {
+          plotTrace('m', 'rgba(248, 250, 252, 0.85)', 1.4);
+        }
+      }
+
+      // Avvio sensore con gestione permessi iOS
+      async function startSensor() {
+        stopSimulation();
+        hideAlert();
+
+        if (!('DeviceMotionEvent' in window)) {
+          showAlert('Il browser non supporta DeviceMotionEvent. Premi "Demo" per provare la web app con dati simulati.', 'error');
+          return;
+        }
+
+        try {
+          if (typeof DeviceMotionEvent.requestPermission === 'function') {
+            const permissionState = await DeviceMotionEvent.requestPermission();
+            if (permissionState !== 'granted') {
+              showAlert('Permesso negato per l’accesso ai sensori di movimento. Abilitalo nelle impostazioni del browser.', 'error');
+              return;
+            }
+          }
+
+          state.sampleCount = 0;
+          window.addEventListener('devicemotion', handleDeviceMotion);
+          state.running = true;
+          updateSensorUI();
+
+          // Controllo dopo 1.5s se stanno effettivamente arrivando dati dal sensore
+          state.noDataTimer = setTimeout(() => {
+            if (state.running && state.sampleCount === 0) {
+              const inIframe = window.self !== window.top;
+              const reason = inIframe
+                ? 'Questa anteprima è aperta in un riquadro isolato (iframe) che blocca i sensori del telefono. Per leggere l’accelerometro reale devi scaricare o aprire il file HTML in una pagina HTTPS autonoma (es. Safari/Chrome).'
+                : 'Nessun dato ricevuto dal sensore. Controlla di essere su HTTPS, che i permessi di movimento siano attivi nel browser e muovi leggermente il telefono.';
+              showAlert(`${reason} Nel frattempo puoi premere "Demo" per testare l’app.`, 'warn');
+            }
+          }, 1500);
+        } catch (err) {
+          showAlert(`Errore durante l’attivazione del sensore: ${err?.message || err}`, 'error');
+        }
+      }
+
+      function stopSensor() {
+        if (state.noDataTimer) {
+          clearTimeout(state.noDataTimer);
+          state.noDataTimer = null;
+        }
+        window.removeEventListener('devicemotion', handleDeviceMotion);
+        state.running = false;
+        updateSensorUI();
+      }
+
+      // Modalità Demo (simulatore fisico 50 Hz) per testare quando il browser/iframe blocca il sensore
+      function startSimulation() {
+        stopSensor();
+        hideAlert();
+        state.simulating = true;
+        el.simBtnText.textContent = 'Stop Demo';
+        el.simBtn.classList.add('bg-amber-600', 'text-white', 'border-amber-400');
+        el.simBtn.classList.remove('bg-slate-800', 'text-amber-300', 'border-amber-500/40');
+        el.statusLed.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 led-active shrink-0';
+        el.statusText.textContent = 'STATO: SIMULAZIONE (DEMO 50 Hz)';
+
+        let t = 0;
+        state.simTimer = setInterval(() => {
+          t += 0.02;
+          const noise = () => (Math.random() - 0.5) * 0.18;
+          const lx = Math.sin(t * 2.4) * 3.2 + noise();
+          const ly = Math.cos(t * 1.7) * 2.1 + noise();
+          const lz = Math.sin(t * 3.5) * 1.4 + noise();
+          handleDeviceMotion({
+            interval: 20,
+            acceleration: { x: lx, y: ly, z: lz },
+            accelerationIncludingGravity: {
+              x: lx + Math.sin(t * 0.6) * 2.5,
+              y: ly + Math.cos(t * 0.6) * 2.5,
+              z: lz + 9.2
+            }
+          });
+        }, 20);
+      }
+
+      function stopSimulation() {
+        if (state.simTimer) {
+          clearInterval(state.simTimer);
+          state.simTimer = null;
+        }
+        state.simulating = false;
+        el.simBtnText.textContent = 'Demo';
+        el.simBtn.classList.remove('bg-amber-600', 'text-white', 'border-amber-400');
+        el.simBtn.classList.add('bg-slate-800', 'text-amber-300', 'border-amber-500/40');
+        if (!state.running) updateSensorUI();
+      }
+
+        try {
+          if (typeof DeviceMotionEvent.requestPermission === 'function') {
+            const permissionState = await DeviceMotionEvent.requestPermission();
+            if (permissionState !== 'granted') {
+              showAlert('Permesso negato per l’accesso ai sensori di movimento. Abilitalo nelle impostazioni del browser.', 'error');
+              return;
+            }
+          }
+
+          window.addEventListener('devicemotion', handleDeviceMotion);
+          state.running = true;
+          updateSensorUI();
+        } catch (err) {
+          showAlert(`Errore durante l’attivazione del sensore: ${err?.message || err}`, 'error');
+        }
+      }
+
+      function stopSensor() {
+        window.removeEventListener('devicemotion', handleDeviceMotion);
+        state.running = false;
+        updateSensorUI();
+      }
+
+      function updateSensorUI() {
+        if (state.running) {
+          el.statusLed.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 led-active shrink-0';
+          el.statusText.textContent = 'STATO: ACQUISIZIONE ATTIVA';
+          el.toggleSensorBtn.classList.remove('bg-sky-600', 'hover:bg-sky-500', 'border-sky-400/40');
+          el.toggleSensorBtn.classList.add('bg-red-600', 'hover:bg-red-500', 'border-red-400/40');
+          el.toggleBtnText.textContent = 'Ferma sensore';
+          el.toggleIconPlay.classList.add('hidden');
+          el.toggleIconStop.classList.remove('hidden');
+        } else {
+          el.statusLed.className = 'w-2.5 h-2.5 rounded-full bg-slate-600 shrink-0';
+          el.statusText.textContent = 'STATO: IN PAUSA';
+          el.toggleSensorBtn.classList.remove('bg-red-600', 'hover:bg-red-500', 'border-red-400/40');
+          el.toggleSensorBtn.classList.add('bg-sky-600', 'hover:bg-sky-500', 'border-sky-400/40');
+          el.toggleBtnText.textContent = 'Avvia sensore';
+          el.toggleIconPlay.classList.remove('hidden');
+          el.toggleIconStop.classList.add('hidden');
+        }
+      }
+
+      // Download CSV
+      function downloadCsv() {
+        if (state.csvRows.length === 0) return;
+        const header = 'timestamp_ms,ax_g_ms2,ay_g_ms2,az_g_ms2,mag_g_ms2,ax_lin_ms2,ay_lin_ms2,az_lin_ms2,mag_lin_ms2\n';
+        const blob = new Blob([header + state.csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        const ts = new Date().toISOString().replace(/[:.]/g, '-');
+        link.href = url;
+        link.download = `accelerometer_log_${ts}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      }
+
+      // Azzeramento statistiche
+      function resetStats() {
+        state.stats = createEmptyStats();
+        state.minStep = Infinity;
+        state.prevVals = null;
+        state.rmsWindow = [];
+        el.diagRes.textContent = '--';
+        el.diagRms.textContent = '--';
+        ['statMinX','statMaxX','statPeakX','statMinY','statMaxY','statPeakY','statMinZ','statMaxZ','statPeakZ','statMinM','statMaxM','statPeakM']
+          .forEach(id => { el[id].textContent = '--'; });
+      }
+
+      // Event Listeners UI
+      el.toggleSensorBtn.addEventListener('click', () => {
+        if (state.running) stopSensor();
+        else startSensor();
+      });
+
+      el.simBtn.addEventListener('click', () => {
+        if (state.simulating) stopSimulation();
+        else startSimulation();
+      });
+
+      el.scaleSelect.addEventListener('change', (e) => {
+        state.scaleMode = e.target.value;
+        drawScope();
+      });
+
+      el.pauseChartBtn.addEventListener('click', () => {
+        state.pausedChart = !state.pausedChart;
+        el.pauseChartBtn.textContent = state.pausedChart ? 'Riprendi' : 'Pausa';
+        el.pausedOverlay.classList.toggle('hidden', !state.pausedChart);
+      });
+
+      el.showMagCheckbox.addEventListener('change', (e) => {
+        state.showMag = e.target.checked;
+        drawScope();
+      });
+
+      el.resetStatsBtn.addEventListener('click', resetStats);
+
+      el.csvBtn.addEventListener('click', () => {
+        if (!state.recording) {
+          state.csvRows = [];
+          state.recording = true;
+          el.csvBtnText.textContent = 'Ferma e scarica CSV';
+          el.csvDot.classList.remove('hidden');
+          el.csvBtn.classList.add('border-red-500/60', 'bg-red-950/30');
+          el.csvStatus.textContent = 'Registrazione in corso: 0 campioni';
+        } else {
+          state.recording = false;
+          el.csvBtnText.textContent = 'Registra CSV';
+          el.csvDot.classList.add('hidden');
+          el.csvBtn.classList.remove('border-red-500/60', 'bg-red-950/30');
+          if (state.csvRows.length > 0) {
+            downloadCsv();
+            el.csvStatus.textContent = `Esportati ${state.csvRows.length} campioni in CSV`;
+          } else {
+            el.csvStatus.textContent = 'Nessun campione registrato';
+          }
+        }
+      });
+
+      window.addEventListener('resize', resizeCanvas);
+
+      // Avvio iniziale
+      initEnvironmentInfo();
+      resizeCanvas();
+    })();
+  </script>
+</body>
+</html>
+```
